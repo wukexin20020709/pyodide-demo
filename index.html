@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="h-full">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Python真题模拟系统</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.52.0/min/vs/loader.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/pyodide/v0.27.2/full/pyodide.js"></script>
+  <link href="https://cdn.jsdelivr.net/npm/remixicon@4.2.0/fonts/remixicon.css" rel="stylesheet">
+  <style>
+    /* 基础布局 */
+    #editor { width: 100%; height: 100%; }
+    #console { font-family: 'JetBrains Mono', 'Fira Code', monospace; line-height: 1.6; }
+    
+    /* 题目列表选中状态 */
+    .question-active { background-color: #eff6ff; border-color: #3b82f6; }
+    .dark .question-active { background-color: rgba(30, 58, 138, 0.3); border-color: #3b82f6; }
+    
+    /* 删除按钮 */
+    .delete-btn { z-index: 10; transition: all 0.2s; }
+    .delete-btn:hover { background-color: #fee2e2; color: #ef4444; }
+
+    /* ========== 核心：终端输入框样式 ========== */
+    .terminal-input-group { display: flex; align-items: center; width: 100%; }
+    .terminal-prompt { color: #a78bfa; margin-right: 0px; white-space: pre-wrap; } /* 紫色提示词 */
+    .terminal-input {
+      flex: 1;
+      background: transparent;
+      border: none;
+      color: #4ade80; /* 用户输入为绿色 */
+      outline: none;
+      font-family: inherit;
+      font-size: inherit;
+      padding: 0;
+      margin: 0;
+      caret-color: white; /* 光标颜色 */
+    }
+    /* 历史输入记录样式 */
+    .user-input-record { color: #4ade80; font-weight: bold; }
+  </style>
+</head>
+<body class="h-full bg-gray-50 dark:bg-gray-900 text-gray-800 dark:text-gray-200 transition-colors">
+
+  <div class="flex h-screen overflow-hidden">
+    <!-- 左侧边栏 -->
+    <aside class="w-80 bg-white dark:bg-gray-800 border-r border-gray-200 dark:border-gray-700 flex flex-col shadow-md z-20">
+      <div class="p-5 border-b border-gray-200 dark:border-gray-700">
+        <h1 class="text-xl font-bold flex items-center gap-2 select-none text-gray-800 dark:text-white">
+          <i class="ri-terminal-box-line text-green-600 text-2xl"></i>
+          Python 模拟考场
+        </h1>
+        <div class="mt-4 flex items-center justify-between">
+          <span id="progressText" class="text-xs text-gray-500 font-medium">统计中...</span>
+          <div class="flex items-center bg-gray-100 dark:bg-gray-700 rounded-lg p-1 gap-1">
+            <button onclick="changeFontSize(-1)" class="w-8 h-8 flex items-center justify-center rounded hover:bg-white dark:hover:bg-gray-600" title="缩小"><span class="text-xs font-bold">A-</span></button>
+            <button onclick="changeFontSize(1)" class="w-8 h-8 flex items-center justify-center rounded hover:bg-white dark:hover:bg-gray-600" title="放大"><span class="text-lg font-bold">A+</span></button>
+            <div class="w-px h-4 bg-gray-300 dark:bg-gray-600 mx-1"></div>
+            <button onclick="toggleTheme()" class="w-8 h-8 flex items-center justify-center rounded hover:bg-white dark:hover:bg-gray-600"><i class="ri-contrast-line text-lg"></i></button>
+          </div>
+        </div>
+      </div>
+      <div class="flex-1 overflow-y-auto p-3 space-y-2" id="questionList"></div>
+      <div class="p-4 border-t border-gray-200 dark:border-gray-700">
+        <button onclick="openAddModal()" class="w-full py-2.5 bg-green-600 hover:bg-green-700 text-white rounded-lg shadow transition font-medium flex items-center justify-center gap-2">
+          <i class="ri-add-circle-line text-lg"></i> 新增练习题
+        </button>
+      </div>
+    </aside>
+
+    <!-- 右侧主区域 -->
+    <main class="flex-1 flex flex-col min-w-0 bg-gray-100 dark:bg-gray-900">
+      <div class="bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 h-16 px-6 flex items-center justify-between shrink-0 shadow-sm">
+        <h2 id="questionTitle" class="text-lg font-semibold truncate pr-4">加载中...</h2>
+        <div class="flex gap-3">
+          <button onclick="resetCode()" class="px-4 py-2 text-sm bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 text-red-500 rounded-md transition font-medium">重置代码</button>
+          <button id="runBtn" class="px-6 py-2 text-sm bg-blue-600 hover:bg-blue-700 text-white rounded-md shadow transition font-medium flex items-center gap-2">
+            <i class="ri-play-fill text-lg"></i> 运行代码
+          </button>
+        </div>
+      </div>
+
+      <div class="flex-1 flex overflow-hidden">
+        <!-- 题目描述 -->
+        <div class="w-5/12 bg-white dark:bg-gray-800 border-r border-gray-200 dark:border-gray-700 flex flex-col">
+          <div class="px-6 py-3 border-b border-gray-100 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/50 text-xs font-bold text-gray-500 uppercase tracking-wide">Problem Description</div>
+          <div id="questionContent" class="flex-1 p-6 overflow-y-auto prose dark:prose-invert max-w-none text-sm"></div>
+        </div>
+
+        <!-- 编辑器 + 终端 -->
+        <div class="flex-1 flex flex-col bg-[#1e1e1e]">
+          <div class="flex-1 relative"><div id="editor"></div></div>
+          
+          <!-- 模拟终端控制台 -->
+          <div class="h-[40%] border-t border-gray-700 bg-[#1e1e1e] flex flex-col">
+            <div class="px-4 py-1.5 bg-[#2d2d2d] border-b border-black text-gray-400 text-xs flex justify-between select-none">
+              <span class="font-mono">TERMINAL / OUTPUT</span>
+              <span class="cursor-pointer hover:text-white" onclick="document.getElementById('console').innerHTML=''">Clear</span>
+            </div>
+            <!-- 这里的 ID 是 console -->
+            <div id="console" class="flex-1 p-4 overflow-y-auto text-sm font-mono text-gray-300 whitespace-pre-wrap scroll-smooth" onclick="focusInput()"></div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- 弹窗部分保持不变 -->
+  <div id="addModal" class="fixed inset-0 z-50 hidden">
+    <div class="absolute inset-0 bg-black/60 backdrop-blur-sm transition-opacity" onclick="closeAddModal()"></div>
+    <div class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] bg-white dark:bg-gray-800 rounded-xl shadow-2xl flex flex-col max-h-[90vh]">
+      <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700 flex justify-between items-center">
+        <h3 class="text-lg font-bold">添加新题目</h3>
+        <button onclick="closeAddModal()" class="text-gray-400 hover:text-gray-600"><i class="ri-close-line text-2xl"></i></button>
+      </div>
+      <div class="p-6 overflow-y-auto space-y-4">
+        <div><label class="block text-sm font-medium mb-1">标题</label><input type="text" id="newTitle" class="w-full px-3 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600 outline-none focus:border-blue-500"></div>
+        <div><label class="block text-sm font-medium mb-1">描述</label><textarea id="newDesc" rows="4" class="w-full px-3 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600 outline-none focus:border-blue-500 font-mono text-sm"></textarea></div>
+        <div><label class="block text-sm font-medium mb-1">代码</label><textarea id="newCode" rows="6" class="w-full px-3 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600 outline-none focus:border-blue-500 font-mono text-sm text-gray-600"></textarea></div>
+      </div>
+      <div class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex justify-end gap-3">
+        <button onclick="closeAddModal()" class="px-4 py-2 rounded-lg border hover:bg-gray-50 dark:border-gray-600">取消</button>
+        <button onclick="saveNewQuestion()" class="px-6 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg font-medium">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ================= 数据与配置 =================
+    const DEFAULT_QS = [
+      {
+        id: 'sys_001',
+        title: "快递取件码解析（input交互）",
+        description: `<p>取件码是快递包裹在快递驿站生成的唯一取件密码，取件码的一般格式为X-y-2222，x表示几号货架，y表示在该货架的第几层，222z就是这个快递的编号。通常菜鸟驿站的x用数字表示，而免喜驿站的x是用大写字母表示现编程实现:连续输入3个快递包事的取件码，输出它所在驿站及对应的货架号和层数。下面给出该问题的程序代码，请你补充完善。</p>
+                <p>【操作要求】</p>
+                <p>(1)补充完善下划线处的内容使程序语句完整;</p>
+                <p>(2)找出程序中的两处错误并改正;</p>
+                <p>(3)运行程序，验证输出结果。输入1-5-7021,运行结果为“该包妻在菜鸟驿站，第1货架的第5层放置。”;输入K-2-1342，运行结果为“该包妻在兔喜驿站，第K货架的第2层放置。”;输入#-2-1342，运行结果为“输入取件码有误!"</p>`,
+        code: `for i in range(1,3):
+    f=0#标记是否是合法的取件码
+    kdid=input("请输入包表的取件码:")
+    m=kdid[1]
+    if m>="0" ____ m<="9":
+        print("该包裹在菜鸟驿站",end="")
+    elif m>="A" and m<="Z":
+        print("该包裹在兔喜驿站",end="")
+    else:
+        print("输入取件码有误!")
+        f=1
+    if ____:
+        print(m,"号货架第",kdid[2],"层上放置")`
+      },
+      {
+        id: 'sys_002',
+        title: "高温预警统计",
+        description: `<p>城市气象部门能够及时预报天气气温，发布高温预警信息，为了统计城市各种预等情况的数量，某项目学习组利用部分城市气象部门发布的某日14时气温预报数据，编写了程序解决这一问题，请补充完善。</p>
+
+        <table class="w-full border-collapse border border-gray-300 text-center text-sm">
+          <thead class="bg-gray-100">
+            <tr>
+              <th class="border border-gray-300 px-4 py-2">预警</th>
+              <th class="border border-gray-300 px-4 py-2">气温范围</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="bg-yellow-50"><td class="border border-gray-300 px-4 py-2 font-medium">黄色预警</td><td class="border border-gray-300 px-4 py-2">35℃ ≤ 气温 &lt; 37℃</td></tr>
+            <tr class="bg-orange-50"><td class="border border-gray-300 px-4 py-2 font-medium">橙色预警</td><td class="border border-gray-300 px-4 py-2">37℃ ≤ 气温 &lt; 40℃</td></tr>
+            <tr class="bg-red-50"><td class="border border-gray-300 px-4 py-2 font-medium text-white bg-red-600">红色预警</td><td class="border border-gray-300 px-4 py-2">气温 ≥ 40℃</td></tr>
+          </tbody>
+        </table>
+
+        <div class="space-y-3">
+          <p class="font-semibold text-gray-900">操作要求：</p>
+          <ol class="list-decimal list-inside space-y-2 text-gray-700">
+            <li>补充完整下划线处的内容使程序语法完整；</li>
+            <li>找出程序中的两处错误并修正；</li>
+            <li>运行程序，测试输出结果。</li>`,
+        code: `t = [34, 35.5, 36, 38, 39, 35, 37, 38.6, 41, 36.5]
+C_yellow = 0
+C_orange = 0
+C_red = 0
+
+for ___ in t:  
+    if 35 <= temp or temp < 37:  
+        C_yellow += 1
+    elif temp < 40:
+        C_orange += 1
+    ___ temp >= 40:  
+        C_red += 1
+
+print("发布黄色预警的城市数量:", C_yellow)
+print("发布橙色预警的城市数量:"; C_orange)
+print("发布红色预警的城市数量:", C_red)`
+
+      },
+      {
+        id: 'sys_003',
+        title: "机票价格练习题",
+        description:`<p>小华为即将到来的假日作了完美的旅行计划，她准备选择一家航空公司乘机出行。航空公司的机票价格及相关优惠条件如下：机票基础价格1200元，银卡会员享受95折优惠，金卡会员享受9折优惠，行李重量超过20公斤(重量用实数表示)需额外支付150元，如购买保险需要再付30元。现编程实现输入会员类型、行李重量及购买保险的情况，输出最终需付的机票费用。下面给出该问题的程序代码，请你补充完善。</p>
+
+        <h4>【操作要求】</h4>
+        <ul>
+            <li>(1)补充完善下划线处的内容使程序语句完整；</li>
+            <li>(2)找出程序中的两处错误并改正；</li>
+            <li>(3)运行程序，验证输出结果。</li>
+        </ul>
+
+        <p>输入会员类型&quot;gold&quot;，行李重量19公斤，未买保险，运行结果为“机票总共需付 1080.0 元。”<br>
+        输入会员类型&quot;silver&quot;，行李重量21公斤，买保险，运行结果为“机票总共需付 1320.0 元。”</p>`,
+        code:`base=1200 #机票基础价格
+hy_type=input("请输入会员类型:")
+xl_weight=____(input("请输入行李重量:))
+bx=int(input("已购保险请输1,未购请输0:"))
+if hy_type="gold":
+    fei=1200*0.9
+elif hy_type=="silver":
+    fei=1200*0.95
+if _______:
+    fei=fei+150
+if bx==1
+    fei=fei+30
+print("机票总共需付",fei,"元")`
+      },
+      {
+        id:`sys_004`,
+        title:`角谷猜想`,
+        description:`<p>数学老师向同学们介绍了一个有趣而神秘的数学猜想--角谷猜想。以一个正整数n(n>1)为例，当n是奇数时，变换为3n+1;当n是偶数时，变换为n/2。不断重复这样的运算，经过有限步后，一定可以得到1。现要求编程随机生成一个小于1000的正整数，验证角谷猜想的完整过程。下面给出该问题的程序代码，请你补充完善</p>
+        <h4>【操作要求】</h4>
+        <p>(1)补充完善下划线处的内容使程序语句完整;</p>
+        <p>(2)找出程序中的两处错误并改正;</p>
+        <p>(3)运行程序，验证输出结果(由于随机性，每次运行程序得到的输出可能不同)。</p>`,
+        code:`importrandom #导入random模块
+n=random.randint(1,999)随机生成一个小于1000的正整教
+print("这个随机数是:“,n)
+while ____:
+  if n%2=1:
+    n=3*n+1
+  elseif:
+    n=____
+    print(n)
+    print("序列结束,得到1”)`
+      }
+    ];
+
+    let allQuestions = [];
+    let currentIdx = 0;
+    let editor, pyodide;
+    let fontSize = parseInt(localStorage.getItem('py_fontsize') || 16);
+    let inputResolver = null; // 用于处理输入Promise
+
+    // ================= 核心：终端交互逻辑 =================
+    
+    // 1. JavaScript 端：创建一个输入框并等待用户回车
+    window.ask_user_input = (promptText) => {
+      return new Promise((resolve) => {
+        const consoleEl = document.getElementById("console");
+        
+        // 创建容器
+        const group = document.createElement("div");
+        group.className = "terminal-input-group";
+        
+        // 提示词
+        const label = document.createElement("span");
+        label.className = "terminal-prompt";
+        label.textContent = promptText;
+        
+        // 输入框
+        const input = document.createElement("input");
+        input.type = "text";
+        input.className = "terminal-input";
+        input.autocomplete = "off";
+        
+        group.appendChild(label);
+        group.appendChild(input);
+        consoleEl.appendChild(group);
+        
+        // 自动聚焦并滚动到底部
+        input.focus();
+        consoleEl.scrollTop = consoleEl.scrollHeight;
+
+        // 绑定回车事件
+        input.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            const val = input.value;
+            
+            // 移除输入框，转换为静态文本（模拟终端历史）
+            group.innerHTML = `<span class="terminal-prompt">${escapeHtml(promptText)}</span><span class="user-input-record">${escapeHtml(val)}</span>`;
+            
+            resolve(val); // 解除阻塞，返回给 Python
+          }
+        });
+      });
+    };
+
+    function focusInput() {
+      // 点击控制台任意位置，聚焦当前的输入框
+      const activeInput = document.querySelector(".terminal-input");
+      if (activeInput) activeInput.focus();
+    }
+
+    function escapeHtml(text) {
+      const div = document.createElement('div');
+      div.textContent = text;
+      return div.innerHTML;
+    }
+
+    // ================= Pyodide 运行逻辑 =================
+    document.getElementById("runBtn").onclick = async () => {
+      const consoleEl = document.getElementById("console");
+      consoleEl.innerHTML = '<div class="text-gray-500 mb-2">--- Program Start ---</div>';
+
+      if (!pyodide) {
+        consoleEl.innerHTML += '<div class="text-yellow-500">正在加载 Python 环境...</div>';
+        pyodide = await loadPyodide();
+        consoleEl.innerHTML = '<div class="text-gray-500 mb-2">--- Program Start ---</div>';
+      }
+
+      let code = editor.getValue();
+      const originalLines = code.split('\n');
+
+      try {
+        // 设置输出流
+        pyodide.setStdout({ batched: (s) => log(s, 'text-white') });
+        pyodide.setStderr({ batched: (s) => log(s, 'text-red-400') });
+
+        // -------------------------------------------------------
+        // 魔术时刻：将用户的 input() 替换为 await input()
+        // -------------------------------------------------------
+        
+        // 1. 正则替换：将所有的 input( 替换为 await input(
+        // 注意：这只是简单的替换，能覆盖99%的考试题场景
+        const transformedCode = code.replace(/\binput\s*\(/g, 'await input(');
+
+        // 2. 注入辅助代码：定义 async input 函数，并包裹用户代码
+        const wrapper = `
+import asyncio
+import js
+import builtins
+
+# 重写 input 为异步函数
+async def input(prompt=""):
+    # 调用 JS 的 ask_user_input 函数，并等待 Promise 解决
+    return await js.ask_user_input(prompt)
+
+# 用户代码包裹在 main 协程中
+async def __main__():
+${transformedCode.split('\n').map(line => '    ' + line).join('\n')}
+
+# 运行
+await __main__()
+`;
+
+        // 3. 执行
+        await pyodide.runPythonAsync(wrapper);
+        
+        // 标记完成
+        saveProgress(true);
+        log("\n--- Program Exited ---", "text-gray-500 mt-4");
+
+      } catch (err) {
+        handleError(err, originalLines);
+      }
+      
+      consoleEl.scrollTop = consoleEl.scrollHeight;
+    };
+
+    function log(html, classes) {
+      const div = document.createElement("div");
+      div.className = classes || "text-white";
+      div.textContent = html;
+      document.getElementById("console").appendChild(div);
+      document.getElementById("console").scrollTop = document.getElementById("console").scrollHeight;
+    }
+
+    function handleError(err, lines) {
+      const msgs = err.message.split('\n');
+      let shown = false;
+      msgs.forEach(line => {
+        // 这里的行号需要减去我们注入的 wrapper 头部行数（大约 12 行）
+        if (line.includes('File "<exec>"')) {
+          const match = line.match(/line (\d+)/);
+          if (match) {
+            // 粗略修正行号，因为我们缩进了代码
+            let realLine = parseInt(match[1]) - 13; 
+            if (realLine < 0) realLine = 1; // 容错
+            if (lines[realLine-1]) {
+                log(`Line ${realLine}:`, "text-cyan-400 mt-2 font-bold");
+                log(`  ${lines[realLine-1].trim()}`, "bg-gray-800 text-gray-300 p-1 rounded font-mono text-xs");
+                shown = true;
+            }
+          }
+        } else if (line.trim().startsWith('^')) {
+           log(`  ${line}`, "text-yellow-500 font-bold");
+        } else if (line.includes('Error') || line.includes('Exception')) {
+           log(line, "text-red-400 font-bold text-base mt-1");
+           shown = true;
+        }
+      });
+      if (!shown) log(err.message, "text-red-400");
+    }
+
+    // ================= 初始化与基础功能 =================
+    async function init() {
+      if(localStorage.getItem('py_theme') === 'dark') document.documentElement.classList.add('dark');
+      const customQs = JSON.parse(localStorage.getItem('py_custom_qs') || '[]');
+      allQuestions = [...DEFAULT_QS, ...customQs];
+
+      require.config({ paths: { 'vs': 'https://cdn.jsdelivr.net/npm/monaco-editor@0.52.0/min/vs' }});
+      require(["vs/editor/editor.main"], () => {
+        editor = monaco.editor.create(document.getElementById("editor"), {
+          language: "python",
+          theme: document.documentElement.classList.contains('dark') ? "vs-dark" : "vs",
+          fontSize: fontSize,
+          automaticLayout: true,
+          minimap: { enabled: false },
+          fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
+          padding: { top: 16 }
+        });
+        renderList();
+        loadQuestion(0);
+      });
+    }
+
+    function renderList() {
+      const listEl = document.getElementById("questionList");
+      const progress = JSON.parse(localStorage.getItem('py_progress') || '{}');
+      const completedSet = new Set(progress.completed || []);
+      document.getElementById("progressText").textContent = `已完成: ${completedSet.size} / ${allQuestions.length}`;
+
+      listEl.innerHTML = allQuestions.map((q, idx) => {
+        const isCustom = !q.id.startsWith('sys_');
+        return `<div class="group relative p-3 rounded-lg border cursor-pointer mb-2 transition-all flex items-center justify-between ${idx === currentIdx ? 'question-active border-blue-500' : 'border-transparent hover:bg-gray-100 dark:hover:bg-gray-700'} ${completedSet.has(q.id) ? 'opacity-75' : ''}" onclick="loadQuestion(${idx})">
+          <div class="flex flex-col overflow-hidden mr-8"><span class="font-medium text-sm truncate ${completedSet.has(q.id)?'text-green-600':''}">${completedSet.has(q.id)?'<i class="ri-check-line"></i> ':''}${idx+1}. ${q.title}</span><span class="text-xs text-gray-400 mt-1 truncate">${isCustom?'自定义':'内置'}</span></div>
+          ${isCustom ? `<button onclick="deleteQuestion(event,'${q.id}')" class="delete-btn absolute right-2 top-2 p-2 rounded text-gray-400 hover:text-red-600"><i class="ri-delete-bin-line"></i></button>` : ''}
+        </div>`;
+      }).join('');
+    }
+
+    function loadQuestion(idx) {
+      if(idx < 0 || idx >= allQuestions.length) return;
+      if (allQuestions[currentIdx]) {
+         // 保存当前代码
+         const prog = JSON.parse(localStorage.getItem('py_progress') || '{}');
+         prog[allQuestions[currentIdx].id] = editor.getValue();
+         localStorage.setItem('py_progress', JSON.stringify(prog));
+      }
+      currentIdx = idx;
+      const q = allQuestions[idx];
+      const prog = JSON.parse(localStorage.getItem('py_progress') || '{}');
+      document.getElementById("questionTitle").textContent = `${idx+1}. ${q.title}`;
+      document.getElementById("questionContent").innerHTML = q.description;
+      editor.setValue(prog[q.id] || q.code);
+      renderList();
+      document.getElementById("console").innerHTML = '<div class="text-gray-500 mt-2">Ready.</div>';
+    }
+
+    function saveProgress(completed=false) {
+      const prog = JSON.parse(localStorage.getItem('py_progress') || '{}');
+      prog[allQuestions[currentIdx].id] = editor.getValue();
+      if(completed) {
+        const set = new Set(prog.completed || []);
+        set.add(allQuestions[currentIdx].id);
+        prog.completed = Array.from(set);
+      }
+      localStorage.setItem('py_progress', JSON.stringify(prog));
+      renderList();
+    }
+
+    // 其余辅助函数保持不变...
+    function deleteQuestion(e, id) { e.stopPropagation(); if(confirm("删除此题?")) { let qs=JSON.parse(localStorage.getItem('py_custom_qs')||'[]'); qs=qs.filter(q=>q.id!==id); localStorage.setItem('py_custom_qs', JSON.stringify(qs)); allQuestions=[...DEFAULT_QS, ...qs]; currentIdx=0; renderList(); loadQuestion(0); } }
+    function openAddModal() { document.getElementById('addModal').classList.remove('hidden'); }
+    function closeAddModal() { document.getElementById('addModal').classList.add('hidden'); }
+    function saveNewQuestion() { 
+      const t=document.getElementById('newTitle').value, d=document.getElementById('newDesc').value, c=document.getElementById('newCode').value;
+      if(!t) return alert("标题必填");
+      const qs=JSON.parse(localStorage.getItem('py_custom_qs')||'[]');
+      qs.push({id:'custom_'+Date.now(), title:t, description:d.includes('<')?d:`<p>${d.replace(/\n/g,'<br>')}</p>`, code:c});
+      localStorage.setItem('py_custom_qs', JSON.stringify(qs));
+      allQuestions=[...DEFAULT_QS, ...qs]; renderList(); closeAddModal(); loadQuestion(allQuestions.length-1);
+      document.getElementById('newTitle').value=''; document.getElementById('newDesc').value=''; document.getElementById('newCode').value='';
+    }
+    function resetCode() { if(confirm("重置?")) { editor.setValue(allQuestions[currentIdx].code); document.getElementById("console").innerHTML=''; } }
+    function changeFontSize(d) { fontSize+=d; editor.updateOptions({fontSize}); localStorage.setItem('py_fontsize', fontSize); }
+    function toggleTheme() { document.documentElement.classList.toggle('dark'); let dark=document.documentElement.classList.contains('dark'); localStorage.setItem('py_theme', dark?'dark':'light'); monaco.editor.setTheme(dark?"vs-dark":"vs"); }
+
+    init();
+  </script>
+</body>
+</html>
